@@ -509,8 +509,15 @@ void cudaq::packArgs(
               cudaq_internal::compiler::getTargetLayout(mod, layoutTy);
           auto memberTys = ty.getMembers();
           auto allocatedArg = std::malloc(size);
+          argData.emplace_back(allocatedArg, [](void *ptr) { std::free(ptr); });
           if (ty.getName() == "tuple") {
-            auto elements = nanobind::cast<nanobind::tuple>(arg);
+            const auto elements = nanobind::cast<nanobind::tuple>(arg);
+            if (elements.size() != memberTys.size()) {
+              throw std::runtime_error(fmt::format(
+                  "Invalid tuple length for kernel argument {}. {} given and "
+                  "{} expected.",
+                  i, elements.size(), memberTys.size()));
+            }
             for (std::size_t i = 0; i < offsets.size(); i++)
               handleStructMemberVariable<style>(allocatedArg, offsets[i],
                                                 memberTys[i], elements[i]);
@@ -529,7 +536,6 @@ void cudaq::packArgs(
               i++;
             }
           }
-          argData.emplace_back(allocatedArg, [](void *ptr) { std::free(ptr); });
         })
         .Case([&](cc::SequenceType ty) {
           checkArgumentType<nanobind::list>(arg, i);
@@ -676,13 +682,13 @@ cudaq::OpaqueArguments *cudaq::toOpaqueArgs(nanobind::args &args,
                                             MlirModule mod,
                                             const std::string &name) {
   auto kernelFunc = getKernelFuncOp(mod, name);
-  auto *argData = new cudaq::OpaqueArguments();
+  auto argData = std::make_unique<cudaq::OpaqueArguments>();
   args = simplifiedValidateInputArguments(args);
   setDataLayout(mod);
   cudaq::packArgs(
       *argData, args, kernelFunc,
       [](OpaqueArguments &, nanobind::object &, unsigned) { return false; });
-  return argData;
+  return argData.release();
 }
 
 /// Append result buffer to \p runtimeArgs.
@@ -777,7 +783,11 @@ pyLaunchModule(const std::string &name, ModuleOp mod,
   auto kernelOptLevel = cudaq::runtime::getOptimizationLevel(func).value_or(
       static_cast<unsigned>(config.second.optimizationLevel));
   auto targetHash =
-      cudaq::detail::hashVal(config.first, config.second, kernelOptLevel);
+      cudaq::detail::hashVal<true>(config.first, config.second, kernelOptLevel);
+  if (!targetHash)
+    CUDAQ_INFO("Compile target for module {} is not hashable; caching is "
+               "disabled",
+               name);
 
   // We don't cache kernels that inline all arguments, as any change to the
   // runtime arguments would invalidate the cache. Currently, synthesis is
@@ -787,7 +797,7 @@ pyLaunchModule(const std::string &name, ModuleOp mod,
   // the values. Platforms that set `fullySpecialize` have never cached.
   const bool hasLiveArguments = llvm::any_of(
       func.getArguments(), [](Value arg) { return !arg.use_empty(); });
-  bool cacheable = cache && targetHash != 0 &&
+  bool cacheable = cache && targetHash.has_value() &&
                    (!cudaq_internal::compiler::specializesArguments(target) ||
                     (!target.fullySpecialize && !hasLiveArguments));
 
@@ -840,7 +850,7 @@ pyLaunchModule(const std::string &name, ModuleOp mod,
     return cudaq::streamlinedLaunchModule(compiled, rawArgs);
   }
 
-  cudaq::detail::CompiledModuleCache::Key key{name, targetHash, programDigest};
+  cudaq::detail::CompiledModuleCache::Key key{name, *targetHash, programDigest};
   auto result = cache->getOrCompile(
       key, [&]() -> cudaq::detail::CompiledModuleCache::SharedCompiledModule {
         // This callback runs for exactly one caller of this key. Followers
@@ -853,16 +863,16 @@ pyLaunchModule(const std::string &name, ModuleOp mod,
 
   switch (result.role) {
   case cudaq::detail::CompiledModuleCache::Role::Producer:
-    CUDAQ_INFO("Caching module {} with hash ({}, {})", name, targetHash,
+    CUDAQ_INFO("Caching module {} with hash ({}, {})", name, *targetHash,
                digestLogValue(programDigest));
     break;
   case cudaq::detail::CompiledModuleCache::Role::Follower:
     CUDAQ_INFO("Joined existing compilation for module {} with hash ({}, {})",
-               name, targetHash, digestLogValue(programDigest));
+               name, *targetHash, digestLogValue(programDigest));
     break;
   case cudaq::detail::CompiledModuleCache::Role::ReadyReader:
     CUDAQ_INFO("Reusing cached module with name {} and hash ({}, {})", name,
-               targetHash, digestLogValue(programDigest));
+               *targetHash, digestLogValue(programDigest));
     break;
   }
 
@@ -1064,6 +1074,12 @@ appendResultToArgsVector(cudaq::OpaqueArguments &runtimeArgs, Type returnType,
   if (returnType)
     appendTheResultValue(module, name, runtimeArgs, returnType);
   return runtimeArgs.getArgs();
+}
+
+void cudaq::append_result_to_arguments(ModuleOp mod, func::FuncOp kernelFunc,
+                                       OpaqueArguments &args) {
+  Type retTy = cudaq::runtime::getReturnType(kernelFunc);
+  appendResultToArgsVector(args, retTy, mod, kernelFunc.getName().str());
 }
 
 cudaq::KernelThunkResultType
