@@ -23,6 +23,8 @@
 #include "cudaq/realtime/testing/service_link.h"
 #include "cudaq/realtime/testing/test_server.h"
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <thread>
@@ -36,22 +38,15 @@ namespace cudaq::realtime::testing {
 inline bool bring_up_cpu_roce(ServiceLink &link, const LinkConfig &config,
                               const RoceTopology &topology,
                               std::string &error) {
-  const std::string slots = std::to_string(config.num_slots);
-  const std::string slot_size = std::to_string(config.slot_size);
-  // Bridge options from here on, forwarded verbatim by the server.
-  std::vector<std::string> bridge_options = {
-      "--device=" + topology.service.device,
-      "--local-ip=" + topology.service.ip, "--port=0", "--num-slots=" + slots,
-      "--slot-size=" + slot_size};
-  if (config.kernel_type == CUDAQ_KERNEL_UNIFIED)
-    bridge_options.push_back("--unified");
-  if (!link.start_server(test_server_argv(config.server_binary,
-                                          detail::server_options(
-                                              config, {"--transport=cpu_roce"}),
-                                          bridge_options),
-                         std::chrono::seconds(15), error) ||
-      !detail::check_ready(link, config, "cpu_roce", error))
+  std::uint32_t num_slots = 0;
+  std::size_t stride = 0;
+  if (!detail::start_server(link, config, {}, std::chrono::seconds(15),
+                            error) ||
+      !detail::check_ready(link, "cpu_roce", error) ||
+      !detail::ready_geometry(link, num_slots, stride, error))
     return false;
+  const std::string slots = std::to_string(num_slots);
+  const std::string slot_size = std::to_string(stride);
   if (link.server().port() == 0) {
     error = "READY reports no rendezvous port; server output:\n" +
             link.server().output();

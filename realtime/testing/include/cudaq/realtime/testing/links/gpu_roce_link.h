@@ -14,8 +14,9 @@
 ///        `CpuRoceCaller` on the caller endpoint playing the FPGA's part.
 ///
 /// gpu_roce has no rendezvous and takes its peer when it is created, so the
-/// caller comes first: its queue pair number and address go on the server's
-/// command line, and the service's queue pair and `rkey` come back on `READY`.
+/// caller comes first: its queue pair number, assigned at creation, fills
+/// `${remote_qp}` in the server config, and the service's queue pair and
+/// `rkey` come back on `READY`.
 ///
 /// Its ring geometry is constrained (`check_gpu_roce_geometry`);
 /// `gpu_roce_ring_slots` picks a slot count that satisfies it.  Whether RoCE
@@ -83,47 +84,39 @@ inline bool check_gpu_roce_geometry(std::uint32_t num_slots,
 }
 
 /// Start the server and connect a caller to it, as `config` asks, on
-/// `topology`.  `payload_size` is gpu_roce's `--payload-size`: its frames, and
-/// so its responses, are `sizeof(RPCHeader)` plus this many bytes, and it
-/// bounds the caller's request arguments.  Returns false, with `error` set, at
-/// the first step that fails.
+/// `topology`.  The caller exists before the server, so it cannot be sized
+/// from `READY`: `num_slots`, `slot_size` and `payload_size` repeat
+/// `--num-pages`, `--page-size` and `--payload-size` in the server config, and
+/// the geometry is checked against `READY`.  `payload_size` also bounds the
+/// caller's request arguments: gpu_roce's frames, and so its responses, are
+/// `sizeof(RPCHeader)` plus this many bytes.  Returns false, with `error` set,
+/// at the first step that fails.
 inline bool bring_up_gpu_roce(ServiceLink &link, const LinkConfig &config,
                               const RoceTopology &topology,
+                              std::uint32_t num_slots, std::size_t slot_size,
                               std::size_t payload_size, std::string &error) {
-  if (!check_gpu_roce_geometry(config.num_slots, config.slot_size, error))
+  if (!check_gpu_roce_geometry(num_slots, slot_size, error))
     return false;
-  const std::string slots = std::to_string(config.num_slots);
-  const std::string slot_size = std::to_string(config.slot_size);
+  const std::string slots = std::to_string(num_slots);
+  const std::string stride = std::to_string(slot_size);
 
   // [1] The caller's QP first: the service needs its number at creation.
   auto caller = CpuRoceCaller::create(
       {"--device=" + topology.caller.device, "--local-ip=" + topology.caller.ip,
-       "--num-slots=" + slots, "--slot-size=" + slot_size},
+       "--num-slots=" + slots, "--slot-size=" + stride},
       error);
   if (!caller)
     return false;
 
   // [2] The service, peered with that QP.
-  // Bridge options from here on, forwarded verbatim by the server.
-  std::vector<std::string> bridge_options = {
-      "--device=" + topology.service.device,
-      "--peer-ip=" + caller->local_ip(),
-      "--remote-qp=" + std::to_string(caller->qp_number()),
-      "--gpu=0",
-      "--num-pages=" + slots,
-      "--page-size=" + slot_size,
-      "--payload-size=" + std::to_string(payload_size)};
-  if (config.kernel_type == CUDAQ_KERNEL_UNIFIED)
-    bridge_options.push_back("--unified");
-  if (!link.start_server(test_server_argv(config.server_binary,
-                                          detail::server_options(
-                                              config, {"--transport=gpu_roce",
-                                                       "--path=device"}),
-                                          bridge_options),
-                         std::chrono::seconds(30), error) ||
-      !detail::check_ready(link, config, "gpu_roce", error) ||
+  if (!detail::start_server(
+          link, config, {{"remote_qp", std::to_string(caller->qp_number())}},
+          std::chrono::seconds(30), error) ||
+      !detail::check_ready(link, "gpu_roce", error) ||
       !detail::check_field(link, "path", "device", error) ||
-      !detail::check_field(link, "peer_ip", topology.caller.ip, error))
+      !detail::check_field(link, "peer_ip", topology.caller.ip, error) ||
+      !detail::check_field(link, "slots", slots, error) ||
+      !detail::check_field(link, "slot_size", stride, error))
     return false;
 
   // [3] The service's QP and rkey, from READY.

@@ -38,7 +38,7 @@
 /// Usage:
 /// \code
 ///   ServerProcess server;
-///   ASSERT_TRUE(server.start({binary, "--transport=udp", "--port=0"},
+///   ASSERT_TRUE(server.start({binary, "--config=server.yaml"},
 ///                            "CUDAQ_REALTIME_SERVER_READY"))
 ///       << server.output();
 ///   ... talk to server.port() ...

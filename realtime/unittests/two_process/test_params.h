@@ -25,11 +25,17 @@ namespace cudaq::realtime::testing {
 struct TestParams {
   /// The test name suffix.
   const char *name;
-  /// The dispatcher's kernel type, which selects the server's `--dispatch=`.
+  /// The dispatcher's kernel type, which selects the server's `dispatch:`.
   cudaq_kernel_type_t kernel_type;
-  /// The value of the server's `--dispatcher=`, or "" for the dispatcher's own.
-  const char *dispatcher;
+  /// The server's `custom_dispatch_kernel:`, or "" for the dispatcher's own.
+  const char *custom_dispatch_kernel;
 };
+
+/// The provider's own flag for the shape, as the end of a YAML flow list of
+/// bridge args: `, "--unified"` for the unified shape, nothing for ring.
+inline const char *unifiedArg(const TestParams &params) {
+  return params.kernel_type == CUDAQ_KERNEL_UNIFIED ? ", \"--unified\"" : "";
+}
 
 /// Print the name in quotes: byte for byte what `gtest` printed when the
 /// parameter was a `const char *`, so the `ctest` ids, which include it, do

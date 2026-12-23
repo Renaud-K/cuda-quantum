@@ -26,6 +26,7 @@ if (TARGET cudaq-realtime-udp-transport)
   target_link_libraries(test_udp_transceiver PRIVATE
     GTest::gtest_main
     cudaq-realtime-udp-transport
+    cudaq-realtime-testing
     Threads::Threads
   )
 
@@ -62,6 +63,7 @@ target_compile_definitions(test_cpu_roce_transceiver PRIVATE
 target_link_libraries(test_cpu_roce_transceiver PRIVATE
   GTest::gtest_main
   cudaq-realtime-cpu-roce-transport
+  cudaq-realtime-testing
   Threads::Threads)
 cudaq_gtest_discover_tests(test_cpu_roce_transceiver
   TEST_PREFIX "test_cpu_roce_transceiver.")

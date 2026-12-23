@@ -17,6 +17,8 @@
 #include "cudaq/realtime/testing/service_link.h"
 #include "cudaq/realtime/testing/test_server.h"
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
@@ -28,23 +30,15 @@ namespace cudaq::realtime::testing {
 /// false, with `error` set, at the first step that fails.
 inline bool bring_up_udp(ServiceLink &link, const LinkConfig &config,
                          std::string &error) {
-  const std::string slots = std::to_string(config.num_slots);
-  const std::string slot_size = std::to_string(config.slot_size);
-  // Bridge options from here on, forwarded verbatim by the server.
-  std::vector<std::string> bridge_options = {"--port=0", "--num-slots=" + slots,
-                                             "--slot-size=" + slot_size};
-  // The shape's second token, this one for the bridge: --dispatch= wires the
-  // server, this puts the provider in the matching mode. Deliberately not
-  // synthesized by the server -- see the shape note in its header.
-  if (config.kernel_type == CUDAQ_KERNEL_UNIFIED)
-    bridge_options.push_back("--unified");
-  if (!link.start_server(
-          test_server_argv(config.server_binary,
-                           detail::server_options(config, {"--transport=udp"}),
-                           bridge_options),
-          std::chrono::seconds(15), error) ||
-      !detail::check_ready(link, config, "udp", error))
+  std::uint32_t num_slots = 0;
+  std::size_t stride = 0;
+  if (!detail::start_server(link, config, {}, std::chrono::seconds(15),
+                            error) ||
+      !detail::check_ready(link, "udp", error) ||
+      !detail::ready_geometry(link, num_slots, stride, error))
     return false;
+  const std::string slots = std::to_string(num_slots);
+  const std::string slot_size = std::to_string(stride);
   if (link.server().port() == 0) {
     error = "READY reports no port; server output:\n" + link.server().output();
     return false;

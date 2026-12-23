@@ -216,7 +216,7 @@ TEST(UdpBridgeProvider, ExposesCpuDataplaneWithUnified) {
   EXPECT_EQ(dataplane.ring.rx_stride_sz, size_t{256});
   EXPECT_EQ(dataplane.ring.tx_stride_sz, size_t{256});
 
-  // Refusing the other shape is what turns a caller's `--dispatch=` mismatch
+  // Refusing the other shape is what turns a caller's `dispatch:` mismatch
   // into a named wiring error rather than a transport that appears to drop
   // every request.
   cudaq_ringbuffer_t ring = {};

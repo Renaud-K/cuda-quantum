@@ -45,8 +45,9 @@
 /// nothing.  The tests are written to the stricter of the two anyway, which is
 /// what lets one body serve both.
 ///
-/// Parameterized on the dispatch shape, which crosses the process boundary as
-/// command-line tokens -- one for the server, one for the bridge.  Every case
+/// Parameterized on the dispatch shape, which crosses the process boundary in
+/// the server's config -- `dispatch:` for the server, `--unified` for the
+/// bridge.  Every case
 /// runs under both: the client half of the wire
 /// is byte-identical, since the shape changes only how the server services its
 /// own rings -- 3 threads moving bytes between the wire and the ring buffer, or
@@ -74,35 +75,52 @@
 using cudaq::realtime::fnv1a_hash;
 using cudaq::realtime::RPC_MAGIC_REQUEST;
 using cudaq::realtime::testing::bring_up_udp;
+using cudaq::realtime::testing::dispatch_name;
 using cudaq::realtime::testing::expectIncrement;
 using cudaq::realtime::testing::expectNoResponse;
 using cudaq::realtime::testing::expectProcessedCount;
+using cudaq::realtime::testing::fill_config;
 using cudaq::realtime::testing::LinkConfig;
 using cudaq::realtime::testing::post;
 using cudaq::realtime::testing::RequestFields;
 using cudaq::realtime::testing::ServiceLink;
 using cudaq::realtime::testing::TestParams;
 using cudaq::realtime::testing::testParamsName;
+using cudaq::realtime::testing::unifiedArg;
 namespace increment = cudaq::realtime::testing::increment;
 
 namespace {
 
-// Small enough to keep the burst test quick, large enough that the burst wraps
-// the ring several times.
-constexpr unsigned kNumSlots = 4;
-constexpr std::size_t kSlotSize = 256;
+// The server this test runs; SetUp fills every ${...}.  The caller's ring is
+// sized from READY, so the geometry is stated here only.
+constexpr const char *kServerConfig = R"(
+timeout: 120
+dispatchers:
+  - transport: udp
+    path: host
+    dispatch: ${dispatch}
+    handlers: [rpc_increment]
+    bridges:
+      # 4 slots: small enough to keep the burst test quick, large enough that
+      # the burst wraps the ring several times.
+      - args: ["--port=0", "--num-slots=4", "--slot-size=256" ${unified}]
+)";
 
 class UdpTwoProcess : public ::testing::TestWithParam<TestParams> {
 protected:
   void SetUp() override {
     const TestParams &params = GetParam();
-    const LinkConfig config{CUDAQ_REALTIME_TEST_SERVER_PATH,
-                            params.kernel_type,
-                            params.dispatcher,
-                            kNumSlots,
-                            kSlotSize,
-                            /*handlers=*/{increment::kName}};
     std::string error;
+    const auto server_config =
+        fill_config(kServerConfig,
+                    {{"dispatch", dispatch_name(params.kernel_type)},
+                     {"unified", unifiedArg(params)}},
+                    error);
+    ASSERT_TRUE(server_config) << error;
+    const LinkConfig config{
+        .server_binary = CUDAQ_REALTIME_TEST_SERVER_PATH,
+        .server_config = *server_config,
+    };
     ASSERT_TRUE(bring_up_udp(link, config, error)) << error;
   }
 
@@ -125,7 +143,7 @@ TEST_P(UdpTwoProcess, IncrementsStringPayload) {
 TEST_P(UdpTwoProcess, IncrementsBurstAcrossRingWrap) {
   // Three times around both rings: every slot is reused, so a slot that failed
   // to recycle would stall the run rather than pass.
-  const unsigned requests = 3 * kNumSlots;
+  const unsigned requests = 3 * link.ring().num_slots();
   for (unsigned i = 0; i < requests; ++i) {
     const std::string payload = "burst-" + std::to_string(i);
     ASSERT_NO_FATAL_FAILURE(

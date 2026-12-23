@@ -30,15 +30,16 @@
 # both.  DEVICE_HANDLERS builds the device path, available when
 # CUDAQ_REALTIME_TEST_SERVER_HAS_DEVICE_PATH is set.  DISPATCH_KERNELS, device
 # only, embeds an application's own dispatch kernel
-# (cudaq_realtime_add_dispatch_kernel), for --dispatcher=.  Call it from the
+# (cudaq_realtime_add_dispatch_kernel), for custom_dispatch_kernel:.  Call it from the
 # directory of the test that runs the server.
 
 # The server source and what every build of it needs.
 add_library(cudaq-realtime-test-server INTERFACE)
 target_sources(cudaq-realtime-test-server INTERFACE
-  ${CMAKE_CURRENT_SOURCE_DIR}/cudaq_realtime_test_server.cpp)
+  ${CMAKE_CURRENT_SOURCE_DIR}/cudaq_realtime_test_server.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/test_server_config.cpp)
 
-# Where to look for provider .so's named by --transport=<name>, so the tests
+# Where to look for provider .so's named by `transport: <name>`, so the tests
 # resolve them out of the build tree without an install.  Both shipped
 # providers set LIBRARY_OUTPUT_DIRECTORY to this directory.
 target_compile_definitions(cudaq-realtime-test-server INTERFACE
@@ -49,8 +50,10 @@ target_compile_definitions(cudaq-realtime-test-server INTERFACE
 # too.
 target_link_libraries(cudaq-realtime-test-server INTERFACE
   cudaq-realtime-handler-headers
+  cudaq-realtime-testing
   cudaq-realtime
   cudaq-realtime-dispatch
+  reflectcpp
   Threads::Threads
 )
 

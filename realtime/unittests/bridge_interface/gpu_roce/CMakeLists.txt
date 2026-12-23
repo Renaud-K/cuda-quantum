@@ -19,7 +19,7 @@ if (TARGET cudaq-realtime-bridge-gpu-roce AND
     TARGET cudaq-realtime-cpu-roce-transport)
   # The service half, built with the handlers the test calls, on the device
   # path, and with the application dispatch kernel the own_dispatcher case
-  # runs (--dispatcher=single_thread_dispatcher).
+  # runs (custom_dispatch_kernel: single_thread_dispatcher).
   cudaq_realtime_add_test_server(test_gpu_roce_two_process_server
     DEVICE_HANDLERS increment_device
     DISPATCH_KERNELS

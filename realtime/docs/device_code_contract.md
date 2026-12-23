@@ -251,7 +251,7 @@ the bridge's hooks and the handlers.
   the linked module.
 
 `realtime/unittests/test_server/cudaq_realtime_test_server.cpp`
-(`--dispatcher=`, step `[5k]` and `launch_own_dispatcher`) is a complete
+(`custom_dispatch_kernel:`, step `[5k]` and `launch_own_dispatcher`) is a complete
 example.  Its kernel is `realtime/unittests/dispatchers/single_thread_dispatcher.cu`,
 built and embedded by `cudaq_realtime_add_dispatch_kernel` in
 `realtime/unittests/test_server/CMakeLists.txt`.

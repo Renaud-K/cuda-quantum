@@ -50,9 +50,11 @@
 using cudaq::realtime::fnv1a_hash;
 using cudaq::realtime::RPC_MAGIC_REQUEST;
 using cudaq::realtime::testing::bring_up_cpu_roce;
+using cudaq::realtime::testing::dispatch_name;
 using cudaq::realtime::testing::expectIncrement;
 using cudaq::realtime::testing::expectNoResponse;
 using cudaq::realtime::testing::expectProcessedCount;
+using cudaq::realtime::testing::fill_config;
 using cudaq::realtime::testing::LinkConfig;
 using cudaq::realtime::testing::post;
 using cudaq::realtime::testing::RequestFields;
@@ -61,12 +63,24 @@ using cudaq::realtime::testing::RoceTopology;
 using cudaq::realtime::testing::ServiceLink;
 using cudaq::realtime::testing::TestParams;
 using cudaq::realtime::testing::testParamsName;
+using cudaq::realtime::testing::unifiedArg;
 namespace increment = cudaq::realtime::testing::increment;
 
 namespace {
 
-constexpr unsigned kNumSlots = 4;
-constexpr std::size_t kSlotSize = 256;
+// The server this test runs; SetUp fills every ${...}.  The caller's ring is
+// sized from READY, so the geometry is stated here only.
+constexpr const char *kServerConfig = R"(
+timeout: 120
+dispatchers:
+  - transport: cpu_roce
+    path: host
+    dispatch: ${dispatch}
+    handlers: [rpc_increment]
+    bridges:
+      - args: ["--device=${device}", "--local-ip=${local_ip}", "--port=0",
+               "--num-slots=4", "--slot-size=256" ${unified}]
+)";
 
 class CpuRoceTwoProcess : public ::testing::TestWithParam<TestParams> {
 protected:
@@ -75,13 +89,19 @@ protected:
     CUDAQ_REALTIME_ROCE_GATE(topology);
 
     const TestParams &params = GetParam();
-    const LinkConfig config{CUDAQ_REALTIME_TEST_SERVER_PATH,
-                            params.kernel_type,
-                            params.dispatcher,
-                            kNumSlots,
-                            kSlotSize,
-                            /*handlers=*/{increment::kName}};
     std::string error;
+    const auto server_config =
+        fill_config(kServerConfig,
+                    {{"dispatch", dispatch_name(params.kernel_type)},
+                     {"device", topology.service.device},
+                     {"local_ip", topology.service.ip},
+                     {"unified", unifiedArg(params)}},
+                    error);
+    ASSERT_TRUE(server_config) << error;
+    const LinkConfig config{
+        .server_binary = CUDAQ_REALTIME_TEST_SERVER_PATH,
+        .server_config = *server_config,
+    };
     ASSERT_TRUE(bring_up_cpu_roce(link, config, topology, error)) << error;
   }
 
@@ -104,7 +124,7 @@ TEST_P(CpuRoceTwoProcess, IncrementsStringPayload) {
 TEST_P(CpuRoceTwoProcess, IncrementsBurstAcrossRingWrap) {
   // Three times around both rings, paced one request at a time (the v1
   // contract): a slot whose recv WQE was not re-armed stalls the run.
-  const unsigned requests = 3 * kNumSlots;
+  const unsigned requests = 3 * link.ring().num_slots();
   for (unsigned i = 0; i < requests; ++i) {
     const std::string payload = "burst-" + std::to_string(i);
     ASSERT_NO_FATAL_FAILURE(

@@ -225,6 +225,7 @@ endif()
 
 if (CUDAQ_REALTIME_BUILD_TESTS)
   include(CTest)
+  add_subdirectory(testing)
   # Configure validation tools before tests that reuse their handlers/plugins.
   add_subdirectory(validation)
   set(CUDAQ_REALTIME_VALIDATION_BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/validation)

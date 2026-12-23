@@ -11,16 +11,17 @@
 ///        dispatcher in a child process serving rpc_increment on the GPU,
 ///        driven over RoCE by a cpu_roce caller in this process.
 ///
-/// The twin of test_cpu_roce_two_process: same server (with --path=device),
+/// The twin of test_cpu_roce_two_process: same server (with path: device),
 /// same cases, same shape parameter.  `ring` is the 3-kernel arrangement (the
 /// provider's RX and TX kernels around the dispatch kernel), `unified` the
 /// single kernel that drives the provider's device hooks.  The caller plays
 /// the FPGA's part on the wire.  `own_dispatcher` is the unified shape with the
 /// server's own dispatch kernel in place of the dispatcher's
-/// (--dispatcher=single_thread_dispatcher): what an application that brings
-/// its own dispatcher wires.  The caller Writes-with-Imm each request into the
-/// service's rx ring (registered at IOVA 0, so slot N is at N * stride, with N
-/// in the immediate) and receives the service's Sends into its own.
+/// (custom_dispatch_kernel: single_thread_dispatcher): what an application that
+/// brings its own dispatcher wires.  The caller Writes-with-Imm each request
+/// into the service's rx ring (registered at IOVA 0, so slot N is at N *
+/// stride, with N in the immediate) and receives the service's Sends into its
+/// own.
 ///
 /// NO RENDEZVOUS.  gpu_roce takes its peer when it is created and its
 /// connect() only prints, so the order is fixed by who learns what first:
@@ -76,9 +77,11 @@ using cudaq::realtime::RPC_MAGIC_REQUEST;
 using cudaq::realtime::RPCResponse;
 using cudaq::realtime::testing::bring_up_gpu_roce;
 using cudaq::realtime::testing::check_gpu_roce_geometry;
+using cudaq::realtime::testing::dispatch_name;
 using cudaq::realtime::testing::expectIncrement;
 using cudaq::realtime::testing::expectNoResponse;
 using cudaq::realtime::testing::expectProcessedCount;
+using cudaq::realtime::testing::fill_config;
 using cudaq::realtime::testing::gpu_roce_ring_slots;
 using cudaq::realtime::testing::LinkConfig;
 using cudaq::realtime::testing::post;
@@ -88,6 +91,7 @@ using cudaq::realtime::testing::RoceTopology;
 using cudaq::realtime::testing::ServiceLink;
 using cudaq::realtime::testing::TestParams;
 using cudaq::realtime::testing::testParamsName;
+using cudaq::realtime::testing::unifiedArg;
 using cudaq::realtime::testing::waitResponse;
 namespace increment = cudaq::realtime::testing::increment;
 
@@ -96,6 +100,27 @@ namespace {
 // The server's own dispatch kernel, unittests/dispatchers/.
 constexpr const char *kOwnDispatcher = "single_thread_dispatcher";
 
+// The server this test runs; SetUp fills every ${...} but ${remote_qp}, the
+// caller's QP number, which exists only once bring_up_gpu_roce has created the
+// caller.
+constexpr const char *kServerConfig = R"(
+timeout: 120
+dispatchers:
+  - transport: gpu_roce
+    path: device
+    dispatch: ${dispatch}
+    custom_dispatch_kernel: "${custom_dispatch_kernel}"
+    handlers: [rpc_increment]
+    bridges:
+      - args: ["--device=${device}", "--peer-ip=${peer_ip}",
+               "--remote-qp=${remote_qp}", "--gpu=0",
+               "--num-pages=${num_slots}", "--page-size=256",
+               "--payload-size=64" ${unified}]
+)";
+
+// The caller is created before the server, which needs its QP number, so it
+// cannot be sized from READY: these repeat the config's --page-size (checked
+// against READY) and --payload-size.
 // gpu_roce's --page-size; the caller's slot size must match it, because the
 // caller addresses the service's slots by its own stride.
 constexpr std::size_t kSlotSize = 256;
@@ -117,13 +142,23 @@ protected:
     const TestParams &params = GetParam();
     unified = params.kernel_type == CUDAQ_KERNEL_UNIFIED;
 
-    const LinkConfig config{CUDAQ_REALTIME_TEST_SERVER_PATH,
-                            params.kernel_type,
-                            params.dispatcher,
-                            numSlots,
-                            kSlotSize,
-                            /*handlers=*/{increment::kName}};
-    ASSERT_TRUE(bring_up_gpu_roce(link, config, topology, kPayloadSize, error))
+    const auto server_config =
+        fill_config(kServerConfig,
+                    {{"dispatch", dispatch_name(params.kernel_type)},
+                     {"custom_dispatch_kernel", params.custom_dispatch_kernel},
+                     {"device", topology.service.device},
+                     {"peer_ip", topology.caller.ip},
+                     {"remote_qp", "${remote_qp}"}, // for bring_up_gpu_roce
+                     {"num_slots", std::to_string(numSlots)},
+                     {"unified", unifiedArg(params)}},
+                    error);
+    ASSERT_TRUE(server_config) << error;
+    const LinkConfig config{
+        .server_binary = CUDAQ_REALTIME_TEST_SERVER_PATH,
+        .server_config = *server_config,
+    };
+    ASSERT_TRUE(bring_up_gpu_roce(link, config, topology, numSlots, kSlotSize,
+                                  kPayloadSize, error))
         << error;
   }
 
@@ -169,7 +204,7 @@ TEST_P(GpuRoceTwoProcess, IncrementsStringPayload) {
 TEST_P(GpuRoceTwoProcess, IncrementsBurstAcrossRingWrap) {
   // Three times around both rings, paced one request at a time: a slot whose
   // receive was not re-armed stalls the run.
-  const unsigned requests = 3 * numSlots;
+  const unsigned requests = 3 * link.ring().num_slots();
   for (unsigned i = 0; i < requests; ++i) {
     const std::string payload = "burst-" + std::to_string(i);
     ASSERT_NO_FATAL_FAILURE(

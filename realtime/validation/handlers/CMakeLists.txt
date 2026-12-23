@@ -30,6 +30,8 @@ target_include_directories(cudaq-realtime-handler-headers INTERFACE
   ${CUDAQ_REALTIME_INCLUDE_DIR}
   ${CUDAToolkit_INCLUDE_DIRS}
 )
+target_link_libraries(cudaq-realtime-handler-headers INTERFACE
+  cudaq-realtime-testing)
 
 add_library(cudaq-realtime-handler-increment_host INTERFACE)
 target_sources(cudaq-realtime-handler-increment_host INTERFACE

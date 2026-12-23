@@ -7,7 +7,7 @@
 # ============================================================================ #
 
 # The gtest half of the two-process test harness: header-only, not installed.
-# The gtest-free half is installed under cudaq/realtime/testing/.
+# The gtest-free half is in realtime/testing/ (not installed).
 # Headers are included as "two_process/<name>.h".
 add_library(cudaq-realtime-two-process INTERFACE)
 
@@ -21,4 +21,4 @@ target_include_directories(cudaq-realtime-two-process INTERFACE
 
 # The handler contracts the expectations are built on (validation/handlers/).
 target_link_libraries(cudaq-realtime-two-process INTERFACE
-  GTest::gtest cudaq-realtime-handler-headers)
+  GTest::gtest cudaq-realtime-handler-headers cudaq-realtime-testing)

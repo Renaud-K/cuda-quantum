@@ -90,4 +90,19 @@ if (TARGET cudaq-realtime-test-server AND TARGET cudaq-realtime-udp-transport)
   cudaq_gtest_discover_tests(test_udp_two_process DISCOVERY_TIMEOUT 120
     PROPERTIES TIMEOUT 120)
   message(STATUS "  - test_udp_two_process (UDP dispatch, two processes)")
+
+  # The server's YAML config on its own: two dispatchers in one server, then
+  # configs it must refuse, each for its own reason.
+  add_executable(test_udp_server_config test_udp_server_config.cpp)
+  target_compile_definitions(test_udp_server_config PRIVATE
+    CUDAQ_REALTIME_TEST_SERVER_PATH="$<TARGET_FILE:test_udp_two_process_server>"
+  )
+  target_link_libraries(test_udp_server_config PRIVATE
+    GTest::gtest_main
+    cudaq-realtime-two-process
+  )
+  add_dependencies(test_udp_server_config test_udp_two_process_server)
+  cudaq_gtest_discover_tests(test_udp_server_config DISCOVERY_TIMEOUT 120
+    PROPERTIES TIMEOUT 60)
+  message(STATUS "  - test_udp_server_config (test server YAML config)")
 endif()

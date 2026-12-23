@@ -30,9 +30,11 @@
 #include "cudaq/realtime/testing/test_server.h"
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -40,9 +42,10 @@ namespace cudaq::realtime::testing {
 
 class ServiceLink {
 public:
-  /// Spawn the server with `argv` (see `test_server_argv`) and wait for its
-  /// `READY` line.  Returns false, with `error` set, when it does not come.
-  bool start_server(const std::vector<std::string> &argv,
+  /// Spawn `binary` with `config_yaml` (see `test_server_config_yaml`) as its
+  /// `--config=` file and wait for its `READY` line.  Returns false, with
+  /// `error` set, when it does not come.
+  bool start_server(const std::string &binary, const std::string &config_yaml,
                     std::chrono::milliseconds ready_timeout,
                     std::string &error);
 
@@ -76,12 +79,32 @@ private:
   std::optional<RingClient> ring_;
 };
 
-inline bool ServiceLink::start_server(const std::vector<std::string> &argv,
+inline bool ServiceLink::start_server(const std::string &binary,
+                                      const std::string &config_yaml,
                                       std::chrono::milliseconds ready_timeout,
                                       std::string &error) {
-  if (server_.start(argv, kServerReadyPrefix, ready_timeout))
+  // The server reads its config before it prints READY, so the file is only
+  // needed until start() returns.
+  const char *tmpdir = std::getenv("TMPDIR");
+  std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") +
+                     "/cudaq-realtime-test-server-XXXXXX";
+  const int fd = ::mkstemp(path.data());
+  if (fd < 0) {
+    error = "cannot create the server's config file " + path;
+    return false;
+  }
+  const bool written = ::write(fd, config_yaml.data(), config_yaml.size()) ==
+                       static_cast<ssize_t>(config_yaml.size());
+  ::close(fd);
+  const bool started =
+      written && server_.start({binary, "--config=" + path}, kServerReadyPrefix,
+                               ready_timeout);
+  ::unlink(path.c_str());
+  if (started)
     return true;
-  error = "server did not become ready; output:\n" + server_.output();
+  error = (written ? "server did not become ready"
+                   : "cannot write the server's config file " + path) +
+          "; config:\n" + config_yaml + "output:\n" + server_.output();
   return false;
 }
 
